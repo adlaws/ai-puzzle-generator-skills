@@ -1,0 +1,13 @@
+{
+  "make-skill-template": {
+    "sha": "d054dde5a7a6a2de06b34c64a24b371942a50f63",
+    "installedAt": "2026-12-23T05:31:14.883Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/ai/make-skill-template"
+    },
+    "contentHash": "488c91e712e4371ffab1bf2f814dd0fafe2b5ad784353731a3e330c9102f2a35"
+  }
+}

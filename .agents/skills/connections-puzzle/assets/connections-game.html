@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root {
+    --tile: #efefe6;
+    --tile-selected: #5a594e;
+    --ink: #000;
+    --muted: #5a594e;
+    --yellow: #f9df6d;
+    --green: #a0c35a;
+    --blue: #b0c4ef;
+    --purple: #ba81c5;
+    --gap: 8px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Libre Franklin", "Franklin Gothic Medium", "Franklin Gothic", "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink);
+    background: #fff;
+  }
+  main { max-width: 640px; margin: 0 auto; padding: 16px 12px 32px; text-align: center; }
+  .prompt { font-size: 18px; margin: 12px 0 24px; }
+  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--gap); }
+  .tile {
+    height: clamp(64px, 14vw, 80px);
+    border: none;
+    border-radius: 6px;
+    background: var(--tile);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    font-size: clamp(14px, 3.6vw, 20px);
+    text-transform: uppercase;
+    cursor: pointer;
+    padding: 0 4px;
+    user-select: none;
+    transition: background-color .1s, color .1s, transform .1s;
+  }
+  .tile.long { font-size: clamp(11px, 2.9vw, 16px); }
+  .tile.selected { background: var(--tile-selected); color: #fff; }
+  .tile:active:not(:disabled) { transform: scale(.96); }
+  .tile:focus-visible, .pill:focus-visible { outline: 3px solid #2b6cb0; outline-offset: 2px; }
+  .tile.jump { animation: jump .25s ease-in-out; }
+  .tile.shake { animation: shake .3s linear 2; }
+  @keyframes jump { 50% { transform: translateY(-8px); } }
+  @keyframes shake {
+    25% { transform: translateX(-4px); }
+    75% { transform: translateX(4px); }
+  }
+  .solved {
+    grid-column: 1 / -1;
+    height: clamp(64px, 14vw, 80px);
+    border-radius: 6px;
+    display: flex; flex-direction: column; justify-content: center;
+    animation: pop .3s ease-out;
+  }
+  @keyframes pop { from { transform: scale(.92); opacity: .4; } }
+  .solved .cat { font-weight: 700; font-size: clamp(14px, 3.6vw, 20px); text-transform: uppercase; }
+  .solved .words { font-size: clamp(13px, 3.4vw, 18px); text-transform: uppercase; margin-top: 2px; }
+  .level-0 { background: var(--yellow); }
+  .level-1 { background: var(--green); }
+  .level-2 { background: var(--blue); }
+  .level-3 { background: var(--purple); }
+  .mistakes { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 24px 0; font-size: 18px; color: var(--muted); }
+  .dots { display: flex; gap: 10px; }
+  .dot { width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform .3s, opacity .3s; }
+  .dot.lost { transform: scale(0); opacity: 0; }
+  .controls { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+  .pill {
+    min-width: 120px; height: 48px; padding: 0 20px;
+    border-radius: 24px; border: 1px solid var(--ink);
+    background: #fff; color: var(--ink);
+    font: inherit; font-weight: 600; font-size: 18px; cursor: pointer;
+  }
+  .pill:disabled { color: #8d8d8d; border-color: #c5c5c5; cursor: default; }
+  .pill.primary:not(:disabled) { background: var(--ink); color: #fff; }
+  .toast {
+    position: fixed; top: 72px; left: 50%; transform: translateX(-50%);
+    background: var(--ink); color: #fff; padding: 12px 16px; border-radius: 4px;
+    font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
+  .results { margin-top: 24px; }
+  [hidden] { display: none !important; }
+  .results h2 { margin: 0 0 8px; font-size: 22px; }
+  .history { font-size: 24px; line-height: 1.25; margin: 12px 0 20px; letter-spacing: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <p class="prompt">Create four groups of four!</p>
+  <div class="board" id="board" role="group" aria-label="Puzzle grid"></div>
+  <div class="mistakes" id="mistakes">
+    <span>Mistakes Remaining:</span>
+    <span class="dots" id="dots" aria-live="polite"></span>
+  </div>
+  <div class="controls" id="controls">
+    <button class="pill" id="shuffle" type="button">Shuffle</button>
+    <button class="pill" id="deselect" type="button" disabled>Deselect All</button>
+    <button class="pill primary" id="submit" type="button" disabled>Submit</button>
+  </div>
+  <section class="results" id="results" hidden>
+    <h2 id="results-title"></h2>
+    <div class="history" id="history" aria-label="Guess history"></div>
+    <button class="pill" id="restart" type="button">Play Again</button>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="assertive"></div>
+<script>
+const PUZZLE = __PUZZLE_JSON__;
+
+(() => {
+  const MAX_MISTAKES = 4;
+  const EMOJI = ["🟨", "🟩", "🟦", "🟪"];
+  const WIN_MESSAGES = ["Perfect!", "Great!", "Solid!", "Phew!"];
+  const $ = (id) => document.getElementById(id);
+  const board = $("board"), dots = $("dots");
+  const shuffleBtn = $("shuffle"), deselectBtn = $("deselect"), submitBtn = $("submit");
+
+  const groupOf = new Map();
+  PUZZLE.groups.forEach((g) => g.words.forEach((w) => groupOf.set(w, g)));
+
+  let remaining, selected, solved, mistakes, guesses, history, busy, over;
+
+  function reset() {
+    remaining = PUZZLE.grid.slice();
+    selected = new Set();
+    solved = [];
+    mistakes = 0;
+    guesses = new Set();
+    history = [];
+    busy = false;
+    over = false;
+    $("results").hidden = true;
+    $("mistakes").hidden = false;
+    $("controls").hidden = false;
+    render();
+  }
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+  }
+
+  function render() {
+    board.replaceChildren();
+    for (const g of solved) {
+      const row = document.createElement("div");
+      row.className = `solved level-${g.level}`;
+      const cat = document.createElement("div");
+      cat.className = "cat";
+      cat.textContent = g.category;
+      const words = document.createElement("div");
+      words.className = "words";
+      words.textContent = g.words.join(", ");
+      row.append(cat, words);
+      board.append(row);
+    }
+    for (const word of remaining) {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "tile" + (word.length > 8 ? " long" : "") + (selected.has(word) ? " selected" : "");
+      tile.textContent = word;
+      tile.dataset.word = word;
+      tile.setAttribute("aria-pressed", selected.has(word));
+      tile.disabled = over;
+      tile.addEventListener("click", () => toggle(word));
+      board.append(tile);
+    }
+    dots.replaceChildren();
+    for (let i = 0; i < MAX_MISTAKES; i++) {
+      const d = document.createElement("span");
+      d.className = "dot" + (i >= MAX_MISTAKES - mistakes ? " lost" : "");
+      dots.append(d);
+    }
+    dots.setAttribute("aria-label", `${MAX_MISTAKES - mistakes} mistakes remaining`);
+    updateControls();
+  }
+
+  function updateControls() {
+    shuffleBtn.disabled = busy || over;
+    deselectBtn.disabled = busy || over || selected.size === 0;
+    submitBtn.disabled = busy || over || selected.size !== 4;
+  }
+
+  function toggle(word) {
+    if (busy || over) return;
+    if (selected.has(word)) selected.delete(word);
+    else if (selected.size < 4) selected.add(word);
+    else return;
+    const tile = board.querySelector(`[data-word="${CSS.escape(word)}"]`);
+    tile.classList.toggle("selected", selected.has(word));
+    tile.setAttribute("aria-pressed", selected.has(word));
+    updateControls();
+  }
+
+  let toastTimer;
+  function toast(msg, ms = 1500) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), ms);
+  }
+
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function selectedTilesInGridOrder() {
+    return [...board.querySelectorAll(".tile.selected")];
+  }
+
+  async function submit() {
+    if (busy || over || selected.size !== 4) return;
+    const guess = [...selected];
+    const key = guess.slice().sort().join("|");
+    if (guesses.has(key)) { toast("Already guessed!"); return; }
+    guesses.add(key);
+    busy = true;
+    updateControls();
+
+    const tiles = selectedTilesInGridOrder();
+    for (const tile of tiles) {
+      tile.classList.add("jump");
+      await wait(90);
+    }
+    await wait(250);
+    tiles.forEach((t) => t.classList.remove("jump"));
+
+    history.push(guess.map((w) => groupOf.get(w).level));
+    const counts = new Map();
+    guess.forEach((w) => counts.set(groupOf.get(w), (counts.get(groupOf.get(w)) || 0) + 1));
+    const best = Math.max(...counts.values());
+
+    if (best === 4) {
+      solveGroup(groupOf.get(guess[0]));
+      busy = false;
+      if (solved.length === 4) finish(true);
+      else render();
+      return;
+    }
+
+    tiles.forEach((t) => t.classList.add("shake"));
+    await wait(600);
+    tiles.forEach((t) => t.classList.remove("shake"));
+    mistakes++;
+    busy = false;
+    if (best === 3 && mistakes < MAX_MISTAKES) toast("One away...");
+    render();
+    if (mistakes >= MAX_MISTAKES) await revealAll();
+  }
+
+  function solveGroup(g) {
+    solved.push(g);
+    remaining = remaining.filter((w) => !g.words.includes(w));
+    g.words.forEach((w) => selected.delete(w));
+  }
+
+  async function revealAll() {
+    over = true;
+    selected.clear();
+    toast("Next time!");
+    render();
+    const left = PUZZLE.groups.filter((g) => !solved.includes(g)).sort((a, b) => a.level - b.level);
+    for (const g of left) {
+      await wait(900);
+      solveGroup(g);
+      render();
+    }
+    await wait(600);
+    finish(false);
+  }
+
+  function finish(won) {
+    over = true;
+    if (won) toast(WIN_MESSAGES[Math.min(mistakes, WIN_MESSAGES.length - 1)]);
+    render();
+    $("mistakes").hidden = true;
+    $("controls").hidden = true;
+    $("results-title").textContent = won ? "Solved!" : "Better luck next time";
+    $("history").innerHTML = "";
+    for (const row of history) {
+      const line = document.createElement("div");
+      line.textContent = row.map((l) => EMOJI[l]).join("");
+      $("history").append(line);
+    }
+    $("results").hidden = false;
+  }
+
+  shuffleBtn.addEventListener("click", () => { shuffle(remaining); render(); });
+  deselectBtn.addEventListener("click", () => { selected.clear(); render(); });
+  submitBtn.addEventListener("click", submit);
+  $("restart").addEventListener("click", reset);
+
+  reset();
+})();
+</script>
+</body>
+</html>

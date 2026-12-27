@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "Libre Franklin", "Franklin Gothic Medium", "Helvetica Neue", Arial, sans-serif; color: #000; }
+  .page {
+    width: 210mm; height: 297mm;
+    display: grid; grid-template-columns: repeat(2, 105mm); grid-template-rows: repeat(2, 148.5mm);
+    page-break-after: always; break-after: page; overflow: hidden;
+  }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  .cell { position: relative; padding: 8mm 9mm; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+  .cell:nth-child(odd) { border-right: 0.3mm dashed #aaa; }
+  .cell:nth-child(-n+2) { border-bottom: 0.3mm dashed #aaa; }
+  .label { font-size: 8pt; font-weight: 700; margin-bottom: 2.5mm; display: flex; justify-content: space-between; }
+  .label span:last-child { font-weight: 400; color: #555; }
+  .theme-card { border: 0.3mm solid #ccc; border-radius: 2mm; overflow: hidden; text-align: center; }
+  .theme-label { background: #aedfee; font-size: 7pt; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 0.8mm 2mm; }
+  .theme-text { font-size: 12pt; font-weight: 700; padding: 1.5mm 3mm 2mm; white-space: nowrap; overflow: hidden; }
+  svg.grid { flex: 0 1 auto; min-height: 0; width: 100%; margin-top: 4mm; }
+  .count { font-size: 7pt; color: #555; text-align: center; margin-top: 1.5mm; }
+  svg text { font-family: inherit; text-anchor: middle; dominant-baseline: central; }
+  @media screen {
+    body { background: #888; }
+    .page { background: #fff; margin: 10mm auto; box-shadow: 0 0 4mm rgba(0,0,0,.4); }
+  }
+</style>
+</head>
+<body>
+<script>
+const PUZZLES = __PUZZLES_JSON__;
+const PER_PAGE = 4;
+const SVGNS = "http://www.w3.org/2000/svg";
+const BLUE = "#aedfee", GOLD = "#f8cd05";
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function svgEl(tag, attrs, text) {
+  const e = document.createElementNS(SVGNS, tag);
+  Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function header(p, suffix) {
+  const l = el("div", "label");
+  l.append(el("span", "", p.title), el("span", "", suffix));
+  const card = el("div", "theme-card");
+  card.append(el("div", "theme-label", "Today’s theme"), el("div", "theme-text fit", p.theme));
+  return [l, card];
+}
+
+function gridSvg(p, solved) {
+  const rows = p.grid.length, cols = p.grid[0].length;
+  const s = svgEl("svg", { class: "grid", viewBox: `0 0 ${cols} ${rows}`, preserveAspectRatio: "xMidYMin meet",
+                           style: `aspect-ratio: ${cols} / ${rows}` });
+  const colourOf = {};
+  if (solved) {
+    p.answers.forEach((a) => {
+      const colour = a.spangram ? GOLD : BLUE;
+      a.path.forEach(([r, c]) => { colourOf[`${r},${c}`] = colour; });
+      s.append(svgEl("polyline", {
+        points: a.path.map(([r, c]) => `${c + .5},${r + .5}`).join(" "),
+        fill: "none", stroke: colour, "stroke-width": .24, "stroke-linecap": "round", "stroke-linejoin": "round",
+      }));
+    });
+  }
+  p.grid.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (solved) s.append(svgEl("circle", { cx: c + .5, cy: r + .5, r: .4, fill: colourOf[`${r},${c}`] }));
+    s.append(svgEl("text", { x: c + .5, y: r + .52, "font-size": solved ? .45 : .5 }, ch));
+  }));
+  return s;
+}
+
+function front(p) {
+  const c = el("div", "cell");
+  if (!p) return c;
+  const n = p.answers.filter((a) => !a.spangram).length;
+  c.append(...header(p, ""), gridSvg(p, false), el("div", "count", `${n} theme word${n === 1 ? "" : "s"} + spangram`));
+  return c;
+}
+
+function back(p) {
+  const c = el("div", "cell");
+  if (!p) return c;
+  c.append(...header(p, "Solution"), gridSvg(p, true));
+  return c;
+}
+
+for (let start = 0; start < PUZZLES.length; start += PER_PAGE) {
+  const batch = PUZZLES.slice(start, start + PER_PAGE);
+  const fp = el("div", "page"), bp = el("div", "page");
+  for (let i = 0; i < PER_PAGE; i++) {
+    fp.append(front(batch[i]));
+    // Mirror columns so each solution lands behind its puzzle when duplexed on the long edge.
+    bp.append(back(batch[i % 2 === 0 ? i + 1 : i - 1]));
+  }
+  document.body.append(fp, bp);
+}
+
+// Shrink long themes to fit their card.
+document.querySelectorAll(".fit").forEach((e) => {
+  let size = parseFloat(getComputedStyle(e).fontSize);
+  while (e.scrollWidth > e.clientWidth && size > 5) {
+    size -= 0.25;
+    e.style.fontSize = size + "px";
+  }
+});
+</script>
+</body>
+</html>

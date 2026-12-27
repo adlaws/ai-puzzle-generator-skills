@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+  :root {
+    --ink: #000;
+    --muted: #8d8d8d;
+    --theme-band: #aedfee;
+    --found: #aedfee;
+    --spangram: #f8cd05;
+    --select: #dbd8c5;
+    --border: #dcdcdc;
+    --cell: min(58px, calc((100vw - 32px) / var(--cols)));
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Libre Franklin", "Franklin Gothic Medium", "Franklin Gothic", "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink);
+    background: #fff;
+  }
+  main { width: max-content; max-width: 100%; margin: 0 auto; padding: 16px 16px 32px; }
+  .theme-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; text-align: center; }
+  .theme-label {
+    background: var(--theme-band); font-size: 12px; font-weight: 700; letter-spacing: .06em;
+    text-transform: uppercase; padding: 3px 8px;
+  }
+  .theme-text { font-size: 20px; font-weight: 700; padding: 6px 12px 8px; }
+  .board {
+    position: relative; margin-top: 12px; touch-action: none; user-select: none; -webkit-user-select: none;
+    display: grid; grid-template-columns: repeat(var(--cols), var(--cell)); grid-auto-rows: var(--cell);
+  }
+  .board svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .letter {
+    position: relative; z-index: 1; place-self: center;
+    width: calc(var(--cell) * .78); height: calc(var(--cell) * .78); border-radius: 50%;
+    border: 2px solid transparent; background: transparent; color: var(--ink);
+    font: inherit; font-size: calc(var(--cell) * .4); text-transform: uppercase; cursor: pointer; padding: 0;
+    transition: background-color .12s;
+  }
+  .letter:focus-visible { outline: 3px solid #2b6cb0; outline-offset: 1px; }
+  .letter.selected { background: var(--select); }
+  .letter.found { background: var(--found); cursor: default; }
+  .letter.spangram { background: var(--spangram); }
+  .letter.hinted { border: 2px dashed #3f8fb0; }
+  .board.shake { animation: shake .3s linear 2; }
+  @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
+  .word-line {
+    height: 34px; margin-top: 6px; display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  }
+  .word-line.message { font-size: 16px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+  .word-line.spangram-msg { color: #a07f00; }
+  .footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 4px; }
+  .pill {
+    min-width: 90px; height: 40px; padding: 0 18px; border-radius: 20px; border: 2px solid var(--ink);
+    background: #fff; color: var(--ink); font: inherit; font-size: 16px; cursor: pointer;
+  }
+  .pill:disabled { color: var(--muted); border-color: #c5c5c5; cursor: default; }
+  .pill:focus-visible { outline: 3px solid #2b6cb0; outline-offset: 2px; }
+  .status { font-size: 15px; }
+  .result { text-align: center; margin-top: 20px; display: none; }
+  .result.show { display: block; }
+  .result h2 { margin: 0 0 6px; font-size: 22px; }
+  .result p { margin: 4px 0; }
+  .emoji { font-size: 22px; letter-spacing: 2px; line-height: 1.4; margin: 10px auto; max-width: calc(var(--cell) * 6); }
+</style>
+</head>
+<body>
+<main>
+  <section class="theme-card" aria-label="Theme">
+    <div class="theme-label">Today’s theme</div>
+    <div class="theme-text" id="theme"></div>
+  </section>
+  <div class="board" id="board" role="grid" aria-label="Letter grid"><svg id="lines" aria-hidden="true"></svg></div>
+  <div class="word-line" id="word" aria-live="polite"></div>
+  <div class="footer">
+    <button class="pill" id="hint" type="button">Hint</button>
+    <div class="status" id="status" aria-live="polite"></div>
+  </div>
+  <section class="result" id="result" aria-live="polite">
+    <h2 id="result-title"></h2>
+    <p id="result-text"></p>
+    <div class="emoji" id="emoji"></div>
+    <button class="pill" id="again" type="button">Play Again</button>
+  </section>
+</main>
+<script>
+const PUZZLE = __PUZZLE_JSON__;
+const ROWS = PUZZLE.grid.length, COLS = PUZZLE.grid[0].length;
+const SVGNS = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+const board = $("board"), svg = $("lines"), wordLine = $("word");
+const cellIndex = (r, c) => r * COLS + c;
+const rc = (i) => [Math.floor(i / COLS), i % COLS];
+const answers = PUZZLE.answers.map((a) => ({ ...a, cells: a.path.map(([r, c]) => cellIndex(r, c)) }));
+const owner = new Map();
+answers.forEach((a, n) => a.cells.forEach((i) => owner.set(i, n)));
+
+let found, traced, sel, hintWord, hintsUsed, log, drag, messageTimer;
+const buttons = [];
+
+document.documentElement.style.setProperty("--cols", COLS);
+$("theme").textContent = PUZZLE.theme;
+svg.setAttribute("viewBox", `0 0 ${COLS} ${ROWS}`);
+PUZZLE.grid.forEach((row, r) => [...row].forEach((ch, c) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "letter";
+  b.textContent = ch;
+  b.dataset.i = cellIndex(r, c);
+  b.setAttribute("aria-label", `${ch}, row ${r + 1}, column ${c + 1}`);
+  board.append(b);
+  buttons.push(b);
+}));
+
+function adjacent(a, b) {
+  const [r1, c1] = rc(a), [r2, c2] = rc(b);
+  return a !== b && Math.abs(r1 - r2) <= 1 && Math.abs(c1 - c2) <= 1;
+}
+
+function isFoundCell(i) { return found.has(owner.get(i)); }
+
+function line(cells, colour) {
+  if (cells.length < 2) return;
+  const pl = document.createElementNS(SVGNS, "polyline");
+  pl.setAttribute("points", cells.map((i) => { const [r, c] = rc(i); return `${c + .5},${r + .5}`; }).join(" "));
+  pl.setAttribute("fill", "none");
+  pl.setAttribute("stroke", colour);
+  pl.setAttribute("stroke-width", ".2");
+  pl.setAttribute("stroke-linecap", "round");
+  pl.setAttribute("stroke-linejoin", "round");
+  svg.append(pl);
+}
+
+function render() {
+  svg.replaceChildren();
+  const css = getComputedStyle(document.documentElement);
+  answers.forEach((a, n) => {
+    if (found.has(n)) line(traced.get(n), css.getPropertyValue(a.spangram ? "--spangram" : "--found"));
+  });
+  line(sel, css.getPropertyValue("--select"));
+  buttons.forEach((b, i) => {
+    const n = owner.get(i), done = found.has(n);
+    b.className = "letter" + (done ? " found" + (answers[n].spangram ? " spangram" : "") : "")
+      + (sel.includes(i) ? " selected" : "") + (!done && hintWord === n ? " hinted" : "");
+    b.setAttribute("aria-pressed", sel.includes(i) ? "true" : "false");
+  });
+  if (!messageTimer) {
+    wordLine.className = "word-line";
+    wordLine.textContent = sel.map((i) => buttons[i].textContent).join("");
+  }
+  $("status").innerHTML = `<b>${found.size}</b> of <b>${answers.length}</b> theme words found.`;
+  $("hint").disabled = hintWord !== null || found.size === answers.length;
+}
+
+function message(text, cls = "") {
+  clearTimeout(messageTimer);
+  wordLine.className = "word-line message " + cls;
+  wordLine.textContent = text;
+  messageTimer = setTimeout(() => { messageTimer = null; render(); }, 1400);
+}
+
+function shake() {
+  board.classList.remove("shake");
+  void board.offsetWidth;
+  board.classList.add("shake");
+}
+
+function submit() {
+  const word = sel.map((i) => buttons[i].textContent).join("");
+  const path = sel, cells = new Set(sel);
+  sel = [];
+  if (word.length < 4) {
+    if (word.length > 1) { message("Too short"); shake(); }
+    return render();
+  }
+  const n = answers.findIndex((a) => a.word === word && a.cells.length === cells.size && a.cells.every((i) => cells.has(i)));
+  if (n >= 0 && !found.has(n)) {
+    found.add(n);
+    traced.set(n, path);
+    log.push(answers[n].spangram ? "🟡" : "🔵");
+    if (hintWord === n) hintWord = null;
+    if (answers[n].spangram) message("SPANGRAM!", "spangram-msg");
+    else message("Theme word found!");
+    render();
+    if (found.size === answers.length) finish();
+    return;
+  }
+  if (answers.some((a) => a.word === word)) message(n >= 0 ? "Already found" : "Not quite – try another path");
+  else message("Not a theme word");
+  shake();
+  render();
+}
+
+function tap(i) {
+  if (isFoundCell(i)) return;
+  const pos = sel.indexOf(i);
+  if (pos === sel.length - 1 && sel.length) return submit();
+  if (pos >= 0) sel = sel.slice(0, pos + 1);
+  else if (sel.length && adjacent(sel[sel.length - 1], i)) sel.push(i);
+  else sel = [i];
+  render();
+}
+
+function cellAt(x, y) {
+  // Only count the pointer when it is near a letter's centre, so diagonal drags don't clip neighbours.
+  const el = document.elementFromPoint(x, y);
+  if (!el || !el.classList.contains("letter")) return null;
+  const box = el.getBoundingClientRect();
+  const dx = x - (box.left + box.width / 2), dy = y - (box.top + box.height / 2);
+  return Math.hypot(dx, dy) <= box.width * .45 ? Number(el.dataset.i) : null;
+}
+
+board.addEventListener("pointerdown", (e) => {
+  const b = e.target.closest(".letter");
+  if (!b || found.size === answers.length) return;
+  e.preventDefault();
+  const i = Number(b.dataset.i);
+  if (isFoundCell(i)) return;
+  tap(i);
+  drag = sel[sel.length - 1] === i ? { moved: false } : null;
+});
+
+board.addEventListener("pointermove", (e) => {
+  if (!drag || (e.pointerType === "mouse" && !(e.buttons & 1))) return;
+  const i = cellAt(e.clientX, e.clientY);
+  if (i === null || isFoundCell(i) || i === sel[sel.length - 1]) return;
+  if (i === sel[sel.length - 2]) sel.pop();
+  else if (!sel.includes(i) && adjacent(sel[sel.length - 1], i)) sel.push(i);
+  else return;
+  drag.moved = true;
+  render();
+});
+
+window.addEventListener("pointerup", () => {
+  if (drag && drag.moved && sel.length > 1) submit();
+  drag = null;
+});
+
+board.addEventListener("click", (e) => {
+  // Keyboard activation (Enter/Space) fires click with detail 0 and no pointer events.
+  const b = e.target.closest(".letter");
+  if (b && e.detail === 0 && found.size < answers.length) tap(Number(b.dataset.i));
+});
+
+$("hint").addEventListener("click", () => {
+  const open = answers.map((a, n) => n).filter((n) => !found.has(n));
+  if (!open.length || hintWord !== null) return;
+  hintWord = open.find((n) => !answers[n].spangram) ?? open[0];
+  hintsUsed++;
+  log.push("💡");
+  message("Hint: the circled letters spell a theme word");
+  render();
+});
+
+function finish() {
+  $("result-title").textContent = hintsUsed === 0 ? "Perfect!" : "Well done!";
+  $("result-text").textContent = `You found all ${answers.length} theme words` +
+    (hintsUsed ? ` using ${hintsUsed} hint${hintsUsed === 1 ? "" : "s"}.` : " without a hint.");
+  $("emoji").textContent = log.join("");
+  $("result").classList.add("show");
+  $("hint").disabled = true;
+}
+
+function reset() {
+  found = new Set(); traced = new Map(); sel = []; hintWord = null; hintsUsed = 0; log = []; drag = null;
+  clearTimeout(messageTimer); messageTimer = null;
+  $("result").classList.remove("show");
+  render();
+}
+
+$("again").addEventListener("click", reset);
+reset();
+</script>
+</body>
+</html>
